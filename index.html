@@ -43,9 +43,8 @@ footer{margin-top:30px;text-align:center}
 button.sm{padding:4px 10px;font-size:.8rem;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer;font-family:inherit}
 button.sm.del{color:#c0392b}
 #addSong{margin:6px 0 0}
-iframe.yt{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:12px;background:#000}
+iframe.yt{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:12px;background:#000;margin:8px 0 16px}
 #vmsg{color:#c0392b;font-size:.85rem;margin:-8px 0 12px}
-video{display:block;width:100%;max-height:70vh;border-radius:12px;background:#000;margin:8px 0 16px}
 /* status colors: open (grey) / filled (yellow) / finished (green) */
 :root{--open:#fff;--openb:#cfcdc5;--fill:#fdf1c0;--fillb:#e0bf3f;--done:#e1f3e5;--doneb:#7fc08e}
 @media (prefers-color-scheme:dark){:root{--open:#212120;--openb:#4a4a42;--fill:#3b3414;--fillb:#9a7f1f;--done:#1d3322;--doneb:#3d6b49}}
@@ -96,8 +95,7 @@ video{display:block;width:100%;max-height:70vh;border-radius:12px;background:#00
 
 <dialog id="vdlg">
   <h2>Change video</h2>
-  <input type="file" id="vfile" accept="video/*" style="margin-bottom:8px;width:100%">
-  <input type="text" id="vurl" placeholder="…or paste a video / YouTube link" autocomplete="off">
+  <input type="text" id="vurl" placeholder="Paste a YouTube link" autocomplete="off">
   <div id="vstat" style="font-size:.85rem;color:var(--mute)"></div>
   <div class="row">
     <button class="b" id="vcancel">Cancel</button>
@@ -133,8 +131,6 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged, signInAnonymously, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getFirestore, collection, doc, onSnapshot, writeBatch, setDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-import { getStorage, ref, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js";
-
 // 1) PASTE YOUR FIREBASE CONFIG HERE (Firebase console > Project settings > Your apps > Web app)
 const firebaseConfig = {
   apiKey: "AIzaSyDXnEQN6uxqQwQjHdu5lCtbcYZeZ8Yuw1E",
@@ -159,7 +155,6 @@ let songs = DEFAULT_SONGS, cfgReady = false;
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
-const storage = getStorage(app);
 const $ = id => document.getElementById(id);
 const data = {};
 let me = null, isAdmin = false, ready = false;
@@ -298,64 +293,50 @@ async function removeSong(idx) {
   } catch (e) { console.error(e); say('Couldn’t delete that song.'); }
 }
 
-// ---- Video: default file in the repo, or whatever the owner set ----
-const DEFAULT_VIDEOS = ['Che%20Mep%20Parts.mp4', 'Che_Mep_Parts.mp4'];
+// ---- Video: YouTube embed. Owner can change the link; otherwise the default below is used ----
+const DEFAULT_VIDEO = 'https://www.youtube.com/watch?v=PASTE_YOUR_VIDEO_ID'; // <-- put your default YouTube link here
+const ytId = url => {
+  const m = (url || '').match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{11})/);
+  return m ? m[1] : null;
+};
 let curVideo = null;
-function showVideo(url, alts = []) {
+function showVideo(url) {
   if (url === curVideo) return;
   curVideo = url;
   const w = $('vwrap'); w.innerHTML = ''; $('vmsg').textContent = '';
-  const yt = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([\w-]{11})/);
-  let el;
-  if (yt) {
-    el = document.createElement('iframe'); el.className = 'yt';
-    el.src = 'https://www.youtube.com/embed/' + yt[1];
-    el.allowFullscreen = true;
-    el.allow = 'accelerometer; encrypted-media; picture-in-picture; fullscreen';
-  } else {
-    el = document.createElement('video');
-    el.controls = true; el.playsInline = true; el.preload = 'metadata'; el.src = url;
-    el.onerror = () => {
-      if (alts.length) { el.src = alts.shift(); return; }
-      $('vmsg').textContent = 'Couldn’t load the video file (' + url + '). ' +
-        (isAdmin ? 'Use “Change video” to upload it or paste a link.' : 'The owner needs to fix the video.');
-    };
+  const id = ytId(url);
+  if (!id) {
+    if (isAdmin) $('vmsg').textContent = 'No valid YouTube link is set. Use “Change video” to add one.';
+    return;
   }
+  const el = document.createElement('iframe');
+  el.className = 'yt';
+  el.src = 'https://www.youtube.com/embed/' + id;
+  el.title = 'Che Mep video';
+  el.allowFullscreen = true;
+  el.referrerPolicy = 'strict-origin-when-cross-origin';
+  el.allow = 'accelerometer; encrypted-media; picture-in-picture; fullscreen';
   w.appendChild(el);
 }
-const showDefaultVideo = () => showVideo(DEFAULT_VIDEOS[0], DEFAULT_VIDEOS.slice(1));
-showDefaultVideo();
+showVideo(DEFAULT_VIDEO);
 
-$('vbtn').onclick = () => { $('vfile').value = ''; $('vurl').value = ''; $('vstat').textContent = ''; $('vdlg').showModal(); };
+$('vbtn').onclick = () => { $('vurl').value = ''; $('vstat').textContent = ''; $('vdlg').showModal(); };
 $('vcancel').onclick = () => $('vdlg').close();
 $('vok').onclick = async () => {
-  const f = $('vfile').files[0], link = $('vurl').value.trim();
-  const stat = $('vstat');
+  const link = $('vurl').value.trim(), stat = $('vstat');
+  if (!ytId(link)) { stat.textContent = 'Please paste a valid YouTube link.'; return; }
   try {
-    let url = link;
-    if (f) {
-      if (!f.type.startsWith('video/')) { stat.textContent = 'Please choose a video file.'; return; }
-      $('vok').disabled = true;
-      const r = ref(storage, 'video/' + Date.now() + '-' + f.name.replace(/[^\w.\-]/g, '_'));
-      const task = uploadBytesResumable(r, f, {contentType: f.type});
-      await new Promise((res, rej) => {
-        task.on('state_changed',
-          sn => { stat.textContent = 'Uploading… ' + Math.round(100 * sn.bytesTransferred / sn.totalBytes) + '%'; },
-          rej, res);
-      });
-      url = await getDownloadURL(r);
-    }
-    if (!url) { stat.textContent = 'Choose a file or paste a link.'; return; }
-    await setDoc(doc(db, 'config', 'video'), {url});
+    await setDoc(doc(db, 'config', 'video'), {url: link});
     $('vdlg').close();
   } catch (e) {
     console.error(e);
-    stat.textContent = 'Couldn’t save the video (' + (e.code || e.message) + '). Storage may not be set up, or its rules aren’t published. Pasting a YouTube link works without Storage.';
-  } finally { $('vok').disabled = false; }
+    stat.textContent = 'Couldn’t save the link (' + (e.code || e.message) + '). Check your Firestore rules.';
+  }
 };
 
 onSnapshot(doc(db, 'config', 'video'), snap => {
-  if (snap.exists() && snap.data().url) showVideo(snap.data().url); else showDefaultVideo();
+  const url = snap.exists() ? snap.data().url : null;
+  showVideo(ytId(url) ? url : DEFAULT_VIDEO); // ignores any old uploaded mp4 link
 }, e => console.error(e));
 
 // ---- Countdown: the owner sets a deadline, everyone sees it live ----
